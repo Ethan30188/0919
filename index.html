@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>俄羅斯方塊</title>
+    <style>
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #f0f0f0;
+            margin: 0;
+            font-family: Arial, sans-serif;
+            flex-direction: column;
+        }
+        canvas {
+            border: 2px solid #333;
+            background-color: #fff;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
+        }
+        .info-panel {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            background-color: #007BFF;
+            color: white;
+            transition: background-color 0.3s ease;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        #message-box {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 30px;
+            border-radius: 10px;
+            text-align: center;
+            font-size: 24px;
+            z-index: 100;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="info-panel">
+        <h1>俄羅斯方塊</h1>
+        <p>分數: <span id="score">0</span></p>
+    </div>
+    <canvas id="tetris" width="200" height="400"></canvas>
+    <div class="controls">
+        <button id="startButton">開始遊戲</button>
+    </div>
+    <div id="message-box"></div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const startButton = document.getElementById('startButton');
+        const messageBox = document.getElementById('message-box');
+
+        const TILE_SIZE = 20;
+        const COLUMNS = 10;
+        const ROWS = 20;
+
+        let board = [];
+        let currentPiece;
+        let nextPiece;
+        let score = 0;
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+        let isGameOver = false;
+        let animationFrameId;
+
+        const colors = [
+            null,
+            '#FF0D72', // I
+            '#0DC2FF', // J
+            '#0DFF72', // L
+            '#F538FF', // O
+            '#FF8E0D', // S
+            '#FFE138', // T
+            '#3877FF'  // Z
+        ];
+
+        const shapes = [
+            [], // Placeholder for index 0
+            [ // I
+                [0, 0, 0, 0],
+                [1, 1, 1, 1],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0]
+            ],
+            [ // J
+                [0, 1, 0],
+                [0, 1, 0],
+                [1, 1, 0]
+            ],
+            [ // L
+                [0, 1, 0],
+                [0, 1, 0],
+                [0, 1, 1]
+            ],
+            [ // O
+                [1, 1],
+                [1, 1]
+            ],
+            [ // S
+                [0, 1, 1],
+                [1, 1, 0],
+                [0, 0, 0]
+            ],
+            [ // T
+                [0, 1, 0],
+                [1, 1, 1],
+                [0, 0, 0]
+            ],
+            [ // Z
+                [1, 1, 0],
+                [0, 1, 1],
+                [0, 0, 0]
+            ]
+        ];
+
+        function createBoard() {
+            board = Array(ROWS).fill(null).map(() => Array(COLUMNS).fill(0));
+        }
+
+        function createPiece(type) {
+            return {
+                matrix: shapes[type],
+                x: Math.floor(COLUMNS / 2) - Math.floor(shapes[type][0].length / 2),
+                y: 0,
+                colorIndex: type
+            };
+        }
+
+        function createRandomPiece() {
+            const types = [1, 2, 3, 4, 5, 6, 7];
+            const type = types[Math.floor(Math.random() * types.length)];
+            return createPiece(type);
+        }
+
+        function draw() {
+            context.clearRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(board, { x: 0, y: 0 });
+            if (currentPiece) {
+                drawMatrix(currentPiece.matrix, currentPiece);
+            }
+        }
+
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect((x + offset.x) * TILE_SIZE, (y + offset.y) * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                        context.strokeStyle = '#222';
+                        context.strokeRect((x + offset.x) * TILE_SIZE, (y + offset.y) * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                    }
+                });
+            });
+        }
+
+        function merge() {
+            currentPiece.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        if (y + currentPiece.y >= 0) {
+                            board[y + currentPiece.y][x + currentPiece.x] = currentPiece.colorIndex;
+                        }
+                    }
+                });
+            });
+        }
+
+        function collide() {
+            const matrix = currentPiece.matrix;
+            const offset = currentPiece;
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < matrix[y].length; ++x) {
+                    if (matrix[y][x] !== 0) {
+                        const boardX = x + offset.x;
+                        const boardY = y + offset.y;
+                        if (boardY >= ROWS || boardX < 0 || boardX >= COLUMNS || (board[boardY] && board[boardY][boardX] !== 0)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        function rotate(matrix) {
+            const N = matrix.length;
+            const result = matrix.map(row => [...row]);
+            for (let i = 0; i < N / 2; i++) {
+                for (let j = i; j < N - i - 1; j++) {
+                    const temp = result[i][j];
+                    result[i][j] = result[N - 1 - j][i];
+                    result[N - 1 - j][i] = result[N - 1 - i][N - 1 - j];
+                    result[N - 1 - i][N - 1 - j] = result[j][N - 1 - i];
+                    result[j][N - 1 - i] = temp;
+                }
+            }
+            return result;
+        }
+
+        function pieceMove(dir) {
+            currentPiece.x += dir;
+            if (collide()) {
+                currentPiece.x -= dir;
+            }
+        }
+
+        function pieceRotate() {
+            const originalMatrix = currentPiece.matrix;
+            currentPiece.matrix = rotate(currentPiece.matrix);
+            if (collide()) {
+                currentPiece.matrix = originalMatrix;
+            }
+        }
+
+        function pieceDrop() {
+            currentPiece.y++;
+            if (collide()) {
+                currentPiece.y--;
+                merge();
+                checkLines();
+                currentPiece = nextPiece;
+                nextPiece = createRandomPiece();
+                if (collide()) {
+                    isGameOver = true;
+                    showGameOver();
+                    cancelAnimationFrame(animationFrameId);
+                }
+            }
+            dropCounter = 0;
+        }
+
+        function checkLines() {
+            let linesCleared = 0;
+            for (let y = board.length - 1; y >= 0; --y) {
+                if (board[y].every(value => value !== 0)) {
+                    const row = board.splice(y, 1)[0].fill(0);
+                    board.unshift(row);
+                    y++;
+                    linesCleared++;
+                }
+            }
+            if (linesCleared > 0) {
+                score += linesCleared * 10;
+                scoreElement.textContent = score;
+            }
+        }
+
+        function showMessage(text) {
+            messageBox.textContent = text;
+            messageBox.style.display = 'block';
+        }
+
+        function hideMessage() {
+            messageBox.style.display = 'none';
+        }
+
+        function showGameOver() {
+            showMessage('遊戲結束!\n分數: ' + score);
+            startButton.textContent = '重新開始';
+        }
+
+        function update(time = 0) {
+            if (isGameOver) return;
+            const deltaTime = time - lastTime;
+            lastTime = time;
+
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) {
+                pieceDrop();
+            }
+
+            draw();
+            animationFrameId = requestAnimationFrame(update);
+        }
+
+        function startGame() {
+            createBoard();
+            score = 0;
+            scoreElement.textContent = score;
+            isGameOver = false;
+            hideMessage();
+            currentPiece = createRandomPiece();
+            nextPiece = createRandomPiece();
+            startButton.textContent = '重新開始';
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+            update();
+        }
+
+        startButton.addEventListener('click', startGame);
+
+        document.addEventListener('keydown', event => {
+            if (isGameOver) return;
+            if (event.key === 'ArrowLeft' || event.key === 'Left') {
+                pieceMove(-1);
+            } else if (event.key === 'ArrowRight' || event.key === 'Right') {
+                pieceMove(1);
+            } else if (event.key === 'ArrowDown' || event.key === 'Down') {
+                pieceDrop();
+            } else if (event.key === 'ArrowUp' || event.key === 'Up') {
+                pieceRotate();
+            }
+            draw();
+        });
+
+        window.onload = function() {
+            // Initial call to show the game screen before starting.
+            draw();
+            showMessage('按「開始遊戲」開始');
+        };
+
+    </script>
+</body>
+</html>
